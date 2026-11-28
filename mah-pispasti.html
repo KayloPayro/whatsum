@@ -215,6 +215,15 @@
   #log li { overflow-wrap: anywhere; }
   #log b { font-weight: 700; }
   #log time { color: var(--muted); margin-inline-end: 6px; font-variant-numeric: tabular-nums; }
+  .critical { outline: 2px solid var(--alert); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .critical { animation: critblink 1.8s ease-in-out infinite; }
+    @keyframes critblink { 50% { outline-color: transparent; } }
+  }
+  .crit-list { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; margin-top: 10px; }
+  .crit-list label { display: flex; align-items: center; gap: 10px; padding: 6px 4px; font-size: 15px; cursor: pointer; border-radius: 8px; }
+  .crit-list label:hover { background: var(--lane); }
+  .crit-list input { width: 18px; height: 18px; accent-color: var(--alert); flex: none; }
 </style>
 </head>
 <body>
@@ -287,6 +296,11 @@
         <div class="item"><div class="who">ועד הבית</div><div class="what">ניתוק מים ביום שלישי בין 9:00 ל-12:00.</div></div>
       </div></div>
     </div>
+    <details id="critDetails">
+      <summary>צ'אטים קריטיים <span id="critCount" class="muted"></span></summary>
+      <p class="muted">סמן מהרשימה צ'אטים. משימה או הודעה מהם תסומן באדום מהבהב.</p>
+      <div id="critList" class="crit-list"></div>
+    </details>
     <details>
       <summary>מה קלטתי מהרשימה <span id="logCount" class="muted"></span></summary>
       <ul id="log"><li class="muted">כאן יופיעו ההודעות שנקלטו, לפי הסדר.</li></ul>
@@ -307,7 +321,7 @@ let desktop = null, sample = null;
 let scriptPath = "", browser = "";
 let connected = false, busy = false, digesting = false, stopTicker = null, saveTimer = null;
 let baselineDone = false, trayText = "";
-let state = { connected: false, interval: 60, seen: {}, events: [], tasks: [], digest: null, lastDigestAt: 0, totalSeen: 0, browserPref: "auto", mode: "auto" };
+let state = { connected: false, interval: 60, seen: {}, events: [], tasks: [], digest: null, lastDigestAt: 0, totalSeen: 0, browserPref: "auto", mode: "auto", critical: [], knownChats: [] };
 let shownAt = Date.now();
 let demoActive = false, realState = null, demoUI = null, demoTimers = [];
 let typeNext = false;
@@ -334,6 +348,7 @@ function msg(text, problem) { const el = $("msg"); el.textContent = text || ""; 
 function pill(text, cls) { const p = $("pill"); p.textContent = text; p.className = "pill " + (cls || ""); }
 const clock = (ms) => new Date(ms).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 const pending = () => state.events.filter((e) => !e.d);
+const isCritical = (name) => !!name && (state.critical || []).includes(name);
 
 function save() {
   if (demoActive) return;
@@ -508,6 +523,7 @@ function ingest(rows) {
   let added = 0;
   for (const row of rows) {
     const name = String(row.n || "").trim(), text = String(row.p || "").trim();
+    if (name && !(state.knownChats || []).includes(name)) (state.knownChats = state.knownChats || []).push(name);
     if (!name || !text || NOISE.test(text)) continue;
     const sig = text + "|" + row.t;
     const prev = state.seen[name];
@@ -660,7 +676,7 @@ function setNum(el, v) {
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function card(t, example) {
   const cat = CATS[t.category] ? t.category : "other";
-  const c = el("article", "card cat-" + cat + (t.done ? " done" : "") + (t.urgent && !t.done ? " urgent" : "") + (freshIds.has(t.id) ? " fresh" : "") + (example ? " example" : ""));
+  const c = el("article", "card cat-" + cat + (t.done ? " done" : "") + (t.urgent && !t.done ? " urgent" : "") + (freshIds.has(t.id) ? " fresh" : "") + (example ? " example" : "") + (!t.done && isCritical(t.from) ? " critical" : ""));
   const top = el("div", "top");
   const chk = el("button", "check"); chk.type = "button"; chk.innerHTML = SVG('<path d="m5 12 5 5 9-10"/>');
   chk.setAttribute("aria-label", (t.done ? "החזר לפתוחות: " : "סמן כבוצע: ") + t.title); chk.setAttribute("aria-pressed", String(!!t.done));
@@ -720,7 +736,7 @@ function renderIncoming(live) {
   const list = live ? state.events.slice(-6).reverse() : EXAMPLE_EVENTS;
   let newest = shownAt;
   for (const e of list) {
-    const b = el("div", "bubble" + (live && e.at > shownAt ? " fresh" : ""));
+    const b = el("div", "bubble" + (live && e.at > shownAt ? " fresh" : "") + (isCritical(e.c) ? " critical" : ""));
     const who = el("div", "who");
     const av = el("div", "avatar", String(e.c || "?").trim().charAt(0) || "?"); av.style.background = colorOf(e.c || "");
     who.append(av, el("span", "", e.c));
@@ -771,14 +787,24 @@ function render() {
   $("fresh").textContent = state.lastDigestAt ? "סיכום אחרון " + clock(state.lastDigestAt) : "";
   renderBoard(!!live);
   renderIncoming(!!live);
+  const cl = $("critList"); cl.replaceChildren();
+  const names = [...new Set(state.knownChats || [])].sort((a, b) => a.localeCompare(b, "he"));
+  if (!names.length) cl.append(emptyLine("הרשימה תתמלא אחרי שהצ'אטים יופיעו ברשימה של וואטסאפ."));
+  for (const n of names) {
+    const lb = document.createElement("label"), cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = isCritical(n);
+    cb.onchange = () => { state.critical = cb.checked ? [...(state.critical || []), n] : (state.critical || []).filter((x) => x !== n); save(); render(); };
+    lb.append(cb, document.createTextNode(n)); cl.append(lb);
+  }
+  $("critCount").textContent = state.critical && state.critical.length ? "(" + state.critical.length + ")" : "";
   if (!live) return;
   const reply = $("reply"), groups = $("groups");
   reply.replaceChildren(); groups.replaceChildren();
   const dg = state.digest || { reply: [], groups: [] };
   const typed = typeNext; typeNext = false;
-  for (const r of dg.reply) reply.append(item(r.chat, r.what, r.urgent, r.reply, typed));
+  for (const r of dg.reply) { const n = item(r.chat, r.what, r.urgent, r.reply, typed); if (isCritical(r.chat)) n.classList.add("critical"); reply.append(n); }
   if (!dg.reply.length) reply.append(emptyLine(state.digest ? "אף אחד לא מחכה לך." : "יופיע אחרי הסיכום הראשון."));
-  for (const g of dg.groups) groups.append(item(g.chat, g.summary, false));
+  for (const g of dg.groups) { const n = item(g.chat, g.summary, false); if (isCritical(g.chat)) n.classList.add("critical"); groups.append(n); }
   if (!dg.groups.length) groups.append(emptyLine(state.digest ? "שום דבר חשוב בקבוצות." : "יופיע אחרי הסיכום הראשון."));
   $("replyCount").textContent = dg.reply.length ? String(dg.reply.length) : "";
   $("groupCount").textContent = dg.groups.length ? String(dg.groups.length) : "";
