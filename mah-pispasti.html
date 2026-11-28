@@ -226,6 +226,7 @@
     <span id="fresh" class="muted"></span>
     <button id="skin" class="toggle" type="button" aria-pressed="false">מצב בהיר</button>
     <button id="film" class="toggle" type="button" aria-pressed="false">מצב צילום</button>
+    <button id="mode" class="toggle" type="button" aria-pressed="true" title="מסכם לפי הזמן שבחרת. לחץ למעבר לסיכום ידני">סיכום אוטומטי</button>
     <button id="openWin" hidden>פתח את וואטסאפ</button>
     <button id="refresh" hidden>סכם עכשיו</button>
     <button id="hide" hidden>הסתר</button>
@@ -234,7 +235,7 @@
 
   <section id="setup" class="stack">
     <h1>אני אעקוב אחרי הוואטסאפ שלך, בלי לסמן לאף אחד שקראת.</h1>
-    <p class="muted">פותחים את web.whatsapp.com בדפדפן ומשאירים את הלשונית פתוחה. מרגע החיבור האפליקציה קוראת כל כמה שניות את רשימת השיחות, שומרת כל הודעה חדשה שמופיעה בה, ופעם בפרק זמן קלוד מסכם: מי מחכה לתשובה, מה קרה בקבוצות, ואילו משימות יצאו מזה. היא לא נכנסת לשיחות ולא לוחצת על כלום.</p>
+    <p class="muted">פותחים את web.whatsapp.com בדפדפן ומשאירים את הלשונית פתוחה. מרגע החיבור האפליקציה קוראת כל כמה שניות את רשימת השיחות, שומרת כל הודעה חדשה שמופיעה בה, ובמצב אוטומטי, פעם בפרק זמן, קלוד מסכם (במצב ידני הסיכום רק כשלוחצים על "סכם עכשיו"): מי מחכה לתשובה, מה קרה בקבוצות, ואילו משימות יצאו מזה. היא לא נכנסת לשיחות ולא לוחצת על כלום.</p>
     <div class="row">
       <label for="interval" class="muted">סיכום אוטומטי כל</label>
       <select id="interval">
@@ -306,7 +307,7 @@ let desktop = null, sample = null;
 let scriptPath = "", browser = "";
 let connected = false, busy = false, digesting = false, stopTicker = null, saveTimer = null;
 let baselineDone = false, trayText = "";
-let state = { connected: false, interval: 60, seen: {}, events: [], tasks: [], digest: null, lastDigestAt: 0, totalSeen: 0, browserPref: "auto" };
+let state = { connected: false, interval: 60, seen: {}, events: [], tasks: [], digest: null, lastDigestAt: 0, totalSeen: 0, browserPref: "auto", mode: "auto" };
 let shownAt = Date.now();
 let demoActive = false, realState = null, demoUI = null, demoTimers = [];
 let typeNext = false;
@@ -538,7 +539,7 @@ async function poll() {
     pill("מחובר · " + browser.replace("Google ", ""), "ok");
     if ($("msg").classList.contains("problem")) msg("");
     const due = Date.now() - state.lastDigestAt >= state.interval * 60000;
-    if (due && pending().length && !digesting) digest(false);
+    if (state.mode !== "manual" && due && pending().length && !digesting) digest(false);
     updateTray();
   } catch (e) {
     const m = String(e && e.message || e);
@@ -745,6 +746,7 @@ function tickUI() {
   const waiting = pending().length;
   if (digesting) { txt.textContent = "קלוד קורא " + waiting + " הודעות"; return; }
   if (!waiting) { txt.textContent = "מחכה להודעות חדשות"; arc.style.strokeDashoffset = "50.3"; return; }
+  if (state.mode === "manual") { txt.textContent = "סיכום ידני: לחץ על סכם עכשיו"; arc.style.strokeDashoffset = "50.3"; return; }
   const total = state.interval * 60000, left = Math.max(0, state.lastDigestAt + total - Date.now());
   txt.textContent = "הסיכום הבא בעוד " + mmss(left);
   arc.style.strokeDashoffset = String(50.3 * (left / total));
@@ -864,6 +866,14 @@ function disconnect() {
 
 $("connect").onclick = () => connect(true);
 $("refresh").onclick = () => digest(true);
+$("mode").onclick = () => setMode(state.mode === "manual" ? "auto" : "manual");
+function paintMode() {
+  const auto = state.mode !== "manual";
+  $("mode").textContent = auto ? "סיכום אוטומטי" : "סיכום ידני";
+  $("mode").setAttribute("aria-pressed", String(auto));
+  $("mode").title = auto ? "מסכם לפי הזמן שבחרת. לחץ למעבר לסיכום ידני" : "מסכם רק כשלוחצים על סכם עכשיו. לחץ למעבר לסיכום אוטומטי";
+}
+function setMode(m) { state.mode = m === "manual" ? "manual" : "auto"; paintMode(); save(); render(); }
 $("hide").onclick = () => desktop.window.hide().catch(() => {});
 $("disconnect").onclick = disconnect;
 const icon = drawIcon();
@@ -907,6 +917,7 @@ if (!desktop?.fs) {
     await load();
     $("interval").value = String(state.interval);
     $("browserPref").value = state.browserPref || "auto";
+    paintMode();
     render();
     if (state.connected) await connect(false);
   }
